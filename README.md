@@ -67,10 +67,10 @@ All successful responses use `{ "success": true, "data": ... }`; errors use `{ "
 | GET | `/api/products?search=&category=&sort=price-asc` | Active products, searchable/filterable/sortable |
 | GET | `/api/products/:id` | Product details |
 | GET | `/api/categories` | Active product categories |
-| POST | `/api/orders` | Validate, reprice, reserve stock, create order |
+| POST | `/api/orders` | Validate, reprice, reserve stock, create order; requires a UUID `Idempotency-Key` header |
 | GET | `/api/orders/:id` | Retrieve saved order snapshot |
 
-Order request shape:
+Order request shape (send a fresh UUID in `Idempotency-Key` for each checkout attempt; reuse it for network retries of that attempt):
 
 ```json
 {
@@ -100,4 +100,16 @@ GitHub repository: _not published yet_.
 
 ## Tests and status
 
-No automated test suites are currently included. Local tests/builds and a live MongoDB end-to-end checkout must be run before production use. Deployment requires user-owned MongoDB Atlas, Render, and Vercel configuration; none is claimed as complete here.
+Automated suites use Vitest. Backend API tests run against `mongodb-memory-server` as a one-node replica set, so transaction tests never use Atlas or customer data. The frontend suite uses React Testing Library and mocks HTTP requests.
+
+```powershell
+Set-Location .\backend
+npm test
+npm run build
+
+Set-Location ..\frontend
+npm test
+npm run build
+```
+
+Backend coverage includes catalog APIs, search/filter/sort, invalid IDs, checkout validation, stock rejection, database-priced order creation, inventory reduction, transactions, and order retrieval. Frontend coverage includes product and detail rendering, cart add/update/remove/persistence/total behavior, checkout validation and submission, and saved order summary rendering. Live Atlas connectivity and deployment remain environment-specific checks.

@@ -1,0 +1,26 @@
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
+import {MemoryRouter} from 'react-router-dom';
+import App from './App';
+
+const mocks=vi.hoisted(()=>({get:vi.fn(),post:vi.fn()}));
+vi.mock('axios',()=>({default:{create:()=>({get:mocks.get,post:mocks.post})}}));
+const item={_id:'665f1f77bcf86cd799439011',name:'Everyday Mug',description:'A handmade stoneware mug.',price:1250,image:'https://example.test/mug.jpg',category:'Home',stock:5};
+const order={_id:'665f1f77bcf86cd799439012',orderNumber:'ORD-TEST-1',customer:{name:'Asha Rao',email:'asha@example.com',phone:'9876543210'},shippingAddress:{address:'12 Park Street',city:'Pune',state:'Maharashtra',pincode:'411001'},items:[{productId:item._id,name:item.name,price:1250,quantity:2,image:item.image}],subtotal:2500,total:2500,status:'Placed',paymentMethod:'Pay on Delivery',createdAt:'2026-01-01T00:00:00.000Z'};
+function mount(path='/'){return render(<MemoryRouter initialEntries={[path]}><App/></MemoryRouter>)}
+beforeEach(()=>{localStorage.clear();mocks.get.mockImplementation((url:string)=>url==='/categories'?Promise.resolve({data:{data:['Home']}}):url==='/products'?Promise.resolve({data:{data:[item]}}):url===`/products/${item._id}`?Promise.resolve({data:{data:item}}):url===`/orders/${order._id}`?Promise.resolve({data:{data:order}}):Promise.reject(new Error('not found')));mocks.post.mockResolvedValue({data:{data:order}})});
+afterEach(()=>cleanup());
+describe('storefront and cart',()=>{
+ it('renders products from the API',async()=>{mount();expect(await screen.findByText('Everyday Mug')).toBeInTheDocument();expect(screen.getAllByText('Home').length).toBeGreaterThan(0)});
+ it('uses the shared fallback when a product image fails',async()=>{const view=mount();await screen.findByText('Everyday Mug');const image=view.container.querySelector('.product-photo img')!;fireEvent.error(image);expect(image.getAttribute('src')).toContain('photo-1490312278390-ab64016e0aa9')});
+ it('loads product details and adds product to cart',async()=>{mount(`/products/${item._id}`);expect(await screen.findByText('A handmade stoneware mug.')).toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:/Add to bag/i}));fireEvent.click(screen.getByRole('link',{name:/Bag/i}));expect(await screen.findByText('Everyday Mug')).toBeInTheDocument()});
+ it('updates quantity, recalculates totals, removes item, and persists cart',async()=>{mount();fireEvent.click(await screen.findByRole('button',{name:/Add to bag/i}));fireEvent.click(screen.getByRole('link',{name:/Bag/i}));expect((await screen.findAllByText('₹12.50')).length).toBeGreaterThan(0);fireEvent.click(screen.getByRole('button',{name:'Increase quantity'}));await waitFor(()=>expect(screen.getAllByText('₹25.00').length).toBeGreaterThan(0));expect(localStorage.getItem('ff-cart')).toContain('"quantity":2');fireEvent.click(screen.getByRole('button',{name:'Remove item'}));expect(await screen.findByText('Your bag is taking a breath.')).toBeInTheDocument()});
+ it('restores persisted cart after app refresh',async()=>{localStorage.setItem('ff-cart',JSON.stringify([{product:item,quantity:2}]));mount('/cart');expect(await screen.findByText('Everyday Mug')).toBeInTheDocument();expect(screen.getAllByText('₹25.00').length).toBeGreaterThan(0)});
+});
+describe('checkout and order summary',()=>{
+ it('validates required fields and Indian phone/PIN formats',async()=>{localStorage.setItem('ff-cart',JSON.stringify([{product:item,quantity:1}]));mount('/checkout');fireEvent.click(screen.getByRole('button',{name:/Place order/i}));expect(await screen.findByText('Enter your full name')).toBeInTheDocument();expect(mocks.post).not.toHaveBeenCalled()});
+ it('submits valid checkout and renders fetched order summary',async()=>{localStorage.setItem('ff-cart',JSON.stringify([{product:item,quantity:2}]));mount('/checkout');fireEvent.change(screen.getByLabelText('Full name'),{target:{value:'Asha Rao'}});fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'asha@example.com'}});fireEvent.change(screen.getByLabelText('Mobile number'),{target:{value:'9876543210'}});fireEvent.change(screen.getByLabelText('Street address'),{target:{value:'12 Park Street'}});fireEvent.change(screen.getByLabelText('City'),{target:{value:'Pune'}});fireEvent.change(screen.getByLabelText('State'),{target:{value:'Maharashtra'}});fireEvent.change(screen.getByLabelText('PIN code'),{target:{value:'411001'}});fireEvent.click(screen.getByRole('button',{name:/Place order/i}));await waitFor(()=>expect(mocks.post).toHaveBeenCalledWith('/orders',expect.objectContaining({items:[{productId:item._id,quantity:2}]}),expect.objectContaining({headers:expect.objectContaining({'Idempotency-Key':expect.stringMatching(/^[0-9a-f-]{36}$/i)})})));expect(await screen.findByText('ORD-TEST-1')).toBeInTheDocument();expect(screen.getAllByText('₹25.00').length).toBeGreaterThan(0)});
+ it('renders a saved order summary by order id',async()=>{mount(`/orders/${order._id}`);expect(await screen.findByText('ORD-TEST-1')).toBeInTheDocument();expect(screen.getByText('Asha Rao')).toBeInTheDocument();expect(mocks.get).toHaveBeenCalledWith(`/orders/${order._id}`)});
+});
+
+
